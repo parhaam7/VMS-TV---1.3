@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Strict HTTPS globally; RTSP over TCP port 8554 uses raw TCP sockets, not HTTP cleartext -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Trust user-installed corporate CA and system CAs for Dide Negar Zagros gateway.
+         Once DevOps places the root CA PEM at res/raw/didenegar_ca.pem, ZagrosHttpClient loads it
+         automatically and <certificates src="@raw/didenegar_ca" /> can also be enabled here. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">prod.didenegar.local</domain>
+        <domain includeSubdomains="true">didenegar.local</domain>
+        <trust-anchors>
+            <certificates src="user" />
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

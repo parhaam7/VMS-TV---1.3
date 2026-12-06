@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">VMS TV</string>
+    <string name="brand_title">VMS APP</string>
+    <string name="brand_subtitle">Video Management System</string>
+    <string name="cd_brand_logo">VMS TV Shield Logo</string>
+    <string name="cd_login_showcase">VMS Surveillance Operations Showcase</string>
+    <string name="cd_nav_live">Live View</string>
+    <string name="cd_nav_playback">Playback</string>
+    <string name="cd_nav_reports">AI Reports</string>
+    <string name="cd_nav_export_html">Export HTML Report</string>
+    <string name="cd_nav_sign_out">Sign Out</string>
+</resources>

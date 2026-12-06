@@ -1,0 +1,6 @@
+{
+  "name": "VMS TV",
+  "description": "Android TV Video Management System with live multi-camera wall, PTZ control, timeline playback, and real-time AI analytics reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
