@@ -82,6 +82,7 @@ data class LiveUiState(
     ),
     val showDetails: Boolean = true,
     val streamQuality: StreamQuality = StreamQuality.Sub,
+    val webRtcGridEnabled: Boolean = false,
     val panelOpen: Boolean = true,
     val panelView: LivePanelView = LivePanelView.Sources,
     val sourceTab: LiveSourceTab = LiveSourceTab.Layouts,
@@ -412,10 +413,7 @@ class VmsViewModel : ViewModel() {
                         val cam = live.cameras.firstOrNull { it.id == slotId }
                         if (cam == null) false
                         else if (cam.isLiveStream) {
-                            val ss = live.liveStreamStates[cam.id]
-                            ss == StreamConnectionState.LIVE_RTSP ||
-                                ss == StreamConnectionState.LIVE_HLS ||
-                                ss == StreamConnectionState.LIVE_MP4
+                            live.liveStreamStates[cam.id]?.isLive == true
                         } else {
                             cam.online
                         }
@@ -436,9 +434,7 @@ class VmsViewModel : ViewModel() {
     fun reportLiveStreamState(cameraId: String, streamState: StreamConnectionState) {
         val currentLive = _state.value.live
         val prevState = currentLive.liveStreamStates[cameraId]
-        val isOnlineState = streamState == StreamConnectionState.LIVE_RTSP ||
-            streamState == StreamConnectionState.LIVE_HLS ||
-            streamState == StreamConnectionState.LIVE_MP4
+        val isOnlineState = streamState.isLive
         val isOfflineState = streamState == StreamConnectionState.OFFLINE
         val existingCam = currentLive.cameras.firstOrNull { it.id == cameraId }
         val camNeedsUpdate = existingCam != null && existingCam.isLiveStream && (
@@ -488,10 +484,7 @@ class VmsViewModel : ViewModel() {
                             val subOnline = cam.subStreamId != null && cam.subStreamId in onlineUuids
                             mainOnline || subOnline
                         } else {
-                            val playerState = st.live.liveStreamStates[cam.id]
-                            playerState == StreamConnectionState.LIVE_RTSP ||
-                                playerState == StreamConnectionState.LIVE_HLS ||
-                                playerState == StreamConnectionState.LIVE_MP4
+                            st.live.liveStreamStates[cam.id]?.isLive == true
                         }
                         if (cam.online == nowOnline) {
                             cam
@@ -610,6 +603,12 @@ class VmsViewModel : ViewModel() {
         }
         val q = _state.value.live.streamQuality
         showLiveToast("Stream quality switched to ${q.label}")
+    }
+
+    fun toggleWebRtcGrid() {
+        _state.update { st ->
+            st.copy(live = st.live.copy(webRtcGridEnabled = !st.live.webRtcGridEnabled))
+        }
     }
 
     fun toggleLiveLayoutMenu(open: Boolean? = null) {

@@ -64,6 +64,8 @@ import com.example.vms.network.StreamConnectionState
 import com.example.vms.network.StreamTelemetry
 import com.example.vms.network.ZagrosHttpClient
 import com.example.vms.network.ZagrosLiveVideoSurface
+import com.example.vms.network.ZagrosSoftwareVideoSurface
+import com.example.vms.network.ZagrosWebRtcVideoSurface
 import com.example.vms.ui.common.TvFocusStyle
 import com.example.vms.ui.common.tvFocusable
 import java.util.Locale
@@ -106,6 +108,9 @@ fun LiveTile(
     onClickSlot: () -> Unit,
     onRemoveSlot: () -> Unit,
     modifier: Modifier = Modifier,
+    useWebRtc: Boolean = false,
+    preferSoftwareDecoder: Boolean = false,
+    startDelayMs: Long = 0,
 ) {
     val shape = RoundedCornerShape(if (isSolo) 0.dp else 16.dp)
     var isTileFocused by remember { mutableStateOf(false) }
@@ -171,7 +176,7 @@ fun LiveTile(
     val effectiveQuality = if (isSolo || camera.subStreamId == null) StreamQuality.Main else streamQuality
 
     // Media3 live telemetry state (RTSP → fMP4 HLS → HTTP fMP4 → JPEG poster fallback)
-    var streamTelemetry by remember(camera.id, isSolo, effectiveQuality) {
+    var streamTelemetry by remember(camera.id, isSolo, effectiveQuality, useWebRtc, preferSoftwareDecoder) {
         mutableStateOf(
             StreamTelemetry(
                 state = if (camera.isLiveStream) {
@@ -193,9 +198,7 @@ fun LiveTile(
     }
 
     val isEffectivelyOnline = if (camera.isLiveStream) {
-        streamTelemetry.state == StreamConnectionState.LIVE_RTSP ||
-            streamTelemetry.state == StreamConnectionState.LIVE_HLS ||
-            streamTelemetry.state == StreamConnectionState.LIVE_MP4
+        streamTelemetry.state.isLive
     } else {
         camera.online
     }
@@ -299,16 +302,33 @@ fun LiveTile(
                 )
             }
 
-            // Tier 1 (RTSP TCP ?video=h264) → Tier 2 (fMP4 HLS &mp4=h264) → Tier 3 (HTTP fMP4)
-            ZagrosLiveVideoSurface(
-                camera = camera,
-                quality = streamQuality,
-                isSoloFullscreen = isSolo,
-                audioEnabled = soloAudioEnabled,
-                fitInSolo = soloFitMode,
-                onTelemetryChange = { streamTelemetry = it },
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (useWebRtc) {
+                ZagrosWebRtcVideoSurface(
+                    camera = camera,
+                    quality = streamQuality,
+                    onTelemetryChange = { streamTelemetry = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (preferSoftwareDecoder) {
+                ZagrosSoftwareVideoSurface(
+                    camera = camera,
+                    quality = streamQuality,
+                    startDelayMs = startDelayMs,
+                    onTelemetryChange = { streamTelemetry = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                ZagrosLiveVideoSurface(
+                    camera = camera,
+                    quality = streamQuality,
+                    isSoloFullscreen = isSolo,
+                    audioEnabled = soloAudioEnabled,
+                    fitInSolo = soloFitMode,
+                    startDelayMs = startDelayMs,
+                    onTelemetryChange = { streamTelemetry = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         // Center Connecting / Offline Overlay
@@ -350,10 +370,13 @@ fun LiveTile(
                         modifier = Modifier.size(28.dp),
                     )
                     Text(
-                        text = when (streamTelemetry.activeTier) {
-                            com.example.vms.network.StreamTier.RTSP -> "Connecting RTSP…"
-                            com.example.vms.network.StreamTier.HLS_FMP4 -> "Switching to fMP4 HLS…"
-                            com.example.vms.network.StreamTier.HTTP_FMP4 -> "Switching to HTTP fMP4…"
+                        text = when {
+                            useWebRtc -> "Connecting WebRTC…"
+                            else -> when (streamTelemetry.activeTier) {
+                                com.example.vms.network.StreamTier.RTSP -> "Connecting RTSP…"
+                                com.example.vms.network.StreamTier.HLS_FMP4 -> "Switching to fMP4 HLS…"
+                                com.example.vms.network.StreamTier.HTTP_FMP4 -> "Switching to HTTP fMP4…"
+                            }
                         },
                         color = VmsColors.OnSurface,
                         fontFamily = SansFontFamily,
@@ -369,7 +392,11 @@ fun LiveTile(
                     )
                     val countdown = streamTelemetry.retryCountdownSec
                     Text(
-                        text = if (countdown != null) "Stream offline · Retrying in ${countdown}s" else "Stream offline · Auto-reconnecting",
+                        text = streamTelemetry.statusMessage ?: if (countdown != null) {
+                            "Stream offline · Retrying in ${countdown}s"
+                        } else {
+                            "Stream offline · Auto-reconnecting"
+                        },
                         color = VmsColors.OnPrimaryContainer,
                         fontFamily = SansFontFamily,
                         fontWeight = FontWeight.Medium,
@@ -714,6 +741,13 @@ private fun resolveStatusBadgeStyle(
             bg = Color(0x380EA5E9),
             border = Color(0x8C38BDF8),
             fg = VmsColors.Sky300,
+        )
+
+        StreamConnectionState.LIVE_WEBRTC -> StatusBadgeStyle(
+            label = "LIVE · WebRTC",
+            bg = Color(0x3810B981),
+            border = Color(0x8C34D399),
+            fg = VmsColors.Emerald300,
         )
 
         StreamConnectionState.CONNECTING -> StatusBadgeStyle(

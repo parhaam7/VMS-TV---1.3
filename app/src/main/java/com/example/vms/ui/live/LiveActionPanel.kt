@@ -448,14 +448,7 @@ private fun ColumnScope.SourcesView(
                 val streamState = state.liveStreamStates[cam.id]
                 val isConnecting = cam.isLiveStream && streamState == StreamConnectionState.CONNECTING
                 val isEffectivelyOnline = if (cam.isLiveStream) {
-                    when (streamState) {
-                        StreamConnectionState.LIVE_RTSP,
-                        StreamConnectionState.LIVE_HLS,
-                        StreamConnectionState.LIVE_MP4 -> true
-                        StreamConnectionState.OFFLINE,
-                        StreamConnectionState.CONNECTING -> false
-                        null -> cam.online
-                    }
+                    streamState?.isLive ?: cam.online
                 } else {
                     cam.online
                 }
@@ -515,6 +508,11 @@ private fun ColumnScope.SourcesView(
                     }
                     if (cam.isLiveStream) {
                         val (protoLabel, protoBg, protoFg) = when {
+                            streamState == StreamConnectionState.LIVE_WEBRTC -> Triple(
+                                "WebRTC",
+                                VmsColors.Emerald500.copy(alpha = 0.18f),
+                                VmsColors.Emerald300,
+                            )
                             streamState == StreamConnectionState.LIVE_HLS -> Triple(
                                 "HLS",
                                 VmsColors.Sky500.copy(alpha = 0.2f),
@@ -970,14 +968,7 @@ private fun ColumnScope.PtzControlView(
                         val selected = cam.id == state.ptzCameraId
                         val ss = state.liveStreamStates[cam.id]
                         val camOnline = if (cam.isLiveStream) {
-                            when (ss) {
-                                StreamConnectionState.LIVE_RTSP,
-                                StreamConnectionState.LIVE_HLS,
-                                StreamConnectionState.LIVE_MP4 -> true
-                                StreamConnectionState.OFFLINE,
-                                StreamConnectionState.CONNECTING -> false
-                                null -> cam.online
-                            }
+                            ss?.isLive ?: cam.online
                         } else {
                             cam.online
                         }

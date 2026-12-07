@@ -5,6 +5,8 @@ import com.example.R
 object LiveData {
     const val ZAGROS_SERVER_BASE = "https://zagros.prod.didenegar.local"
     const val ZAGROS_RTSP_BASE = "rtsp://zagros.prod.didenegar.local:8554"
+    const val DIDE_NEGAR_MAIN_LAYOUT_ID = "l-didenegar-main"
+    const val DIDE_NEGAR_MAIN_FORMATION_ID = "2x3"
 
     private fun makeUniformCells(cols: Int, rows: Int): List<FormationCell> = buildList {
         for (r in 1..rows) {
@@ -41,7 +43,7 @@ object LiveData {
                 FormationCell(4, 1, 3, 1),
             ),
         ),
-        LiveFormation("2x3", "2×3", 3, 2, makeUniformCells(3, 2)),
+        LiveFormation(DIDE_NEGAR_MAIN_FORMATION_ID, "2×3", 3, 2, makeUniformCells(3, 2)),
         LiveFormation(
             id = "p15",
             label = "1+5",
@@ -434,9 +436,9 @@ object LiveData {
 
     val INITIAL_LIVE_LAYOUTS: List<LiveLayout> = listOf(
         LiveLayout(
-            id = "l-didenegar-main",
+            id = DIDE_NEGAR_MAIN_LAYOUT_ID,
             name = "Dide Negar Main",
-            formationId = "2x3",
+            formationId = DIDE_NEGAR_MAIN_FORMATION_ID,
             cameraIds = listOf("dn-94", "dn-95", "dn-98", "dn-96", "dn-88", "dn-60"),
             pinned = true,
             showDetails = true,

@@ -54,23 +54,10 @@ data class LiveCamera(
         }
     }
 
-    /**
-     * Tier 1 (Primary): RTSP over TCP via Zagros gateway.
-     * Uses ?video=h264 to strip incompatible L16/8000 PCM and PCMA/16000 audio tracks,
-     * and requests ?video=h264&audio=aac only when explicitly unmuted in Solo Fullscreen on AAC-capable cameras.
-     */
-    fun resolveRtspUrl(
-        quality: StreamQuality,
-        isSoloFullscreen: Boolean,
-        withAudio: Boolean = false,
-    ): String? {
+    fun resolveRtspUrl(quality: StreamQuality, isSoloFullscreen: Boolean): String? {
         val uuid = resolveUuid(quality, isSoloFullscreen) ?: return null
-        val query = if (withAudio && isSoloFullscreen && hasAacAudio) {
-            "video=h264&audio=aac"
-        } else {
-            "video=h264"
-        }
-        return "${LiveData.ZAGROS_RTSP_BASE}/$uuid?$query"
+        // Media3 carries the session query into SETUP, where go2rtc expects a track ID.
+        return "${LiveData.ZAGROS_RTSP_BASE}/$uuid"
     }
 
     /**

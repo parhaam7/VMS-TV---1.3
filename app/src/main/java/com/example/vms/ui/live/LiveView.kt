@@ -1,5 +1,6 @@
 package com.example.vms.ui.live
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -37,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -51,6 +54,7 @@ import com.example.ui.theme.VmsColors
 import com.example.vms.LiveUiState
 import com.example.vms.VmsViewModel
 import com.example.vms.live.LiveEngine
+import com.example.vms.live.LiveData
 import com.example.vms.live.LiveFormation
 import com.example.vms.live.LivePanelView
 import com.example.vms.live.StreamQuality
@@ -68,9 +72,25 @@ fun LiveView(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val liveView = LocalView.current
+    DisposableEffect(liveView) {
+        val previousKeepScreenOn = liveView.keepScreenOn
+        liveView.keepScreenOn = true
+        onDispose { liveView.keepScreenOn = previousKeepScreenOn }
+    }
     val formation = remember(state.formationId) { LiveEngine.getFormation(state.formationId) }
+    val supportsWebRtcGrid = state.activeLayoutId == LiveData.DIDE_NEGAR_MAIN_LAYOUT_ID &&
+        formation.id == LiveData.DIDE_NEGAR_MAIN_FORMATION_ID
     val unreadAiCount = remember(state.aiEvents) { state.aiEvents.count { !it.read } }
     val camerasById = remember(state.cameras) { state.cameras.associateBy { it.id } }
+    val liveSlotIndices = remember(state.slots, camerasById) {
+        state.slots.indices.filter { index -> camerasById[state.slots[index]]?.isLiveStream == true }
+    }
+    val hardwareSlot = remember(liveSlotIndices, state.slots, camerasById) {
+        // This TV can reclaim an existing codec when a second hardware decoder starts.
+        liveSlotIndices.firstOrNull { camerasById[state.slots[it]]?.subStreamId == null }
+            ?: liveSlotIndices.firstOrNull()
+    }
 
     // Runtime Online Status Sync (M-DIS Section 3.2): poll /api/streams on entry and every 15s
     LaunchedEffect(Unit) {
@@ -191,6 +211,35 @@ fun LiveView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            if (supportsWebRtcGrid) {
+                                Row(
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .tvFocusable(
+                                            cornerRadius = 12.dp,
+                                            style = TvFocusStyle.Subtle,
+                                            tag = "live_header_webrtc",
+                                            onClick = vm::toggleWebRtcGrid,
+                                        )
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (state.webRtcGridEnabled) VmsColors.PrimaryContainer
+                                            else VmsColors.SurfaceContainer,
+                                        )
+                                        .border(1.dp, VmsColors.OutlineVariant, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (state.webRtcGridEnabled) "WebRTC ON" else "WebRTC OFF",
+                                        color = if (state.webRtcGridEnabled) VmsColors.OnPrimaryContainer
+                                        else VmsColors.OnSurfaceVariant,
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
                             // Grid Stream Quality Toggle (SUB default for MediaCodec safety; MAIN for Shield/flagship TV)
                             val isMainQuality = state.streamQuality == StreamQuality.Main
                             Row(
@@ -391,6 +440,10 @@ fun LiveView(
                                 camera = cam,
                                 showDetails = state.showDetails,
                                 isSolo = false,
+                                useWebRtc = supportsWebRtcGrid && state.webRtcGridEnabled,
+                                preferSoftwareDecoder = Build.HARDWARE == "m7332" && cellIdx != hardwareSlot,
+                                startDelayMs = (liveSlotIndices.indexOf(cellIdx).coerceAtLeast(0) * 300L)
+                                    .coerceAtMost(1_500L),
                                 isPinged = state.pingSlotIdx == cellIdx,
                                 snapshotFlash = state.snapshotFlash,
                                 streamQuality = state.streamQuality,

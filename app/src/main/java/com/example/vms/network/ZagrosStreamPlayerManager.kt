@@ -1,6 +1,7 @@
 package com.example.vms.network
 
 import android.content.Context
+import android.util.Log
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
@@ -18,12 +19,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -52,7 +55,13 @@ enum class StreamConnectionState {
     LIVE_RTSP,
     LIVE_HLS,
     LIVE_MP4,
+    LIVE_WEBRTC,
     OFFLINE,
+
+    ;
+
+    val isLive: Boolean
+        get() = this != CONNECTING && this != OFFLINE
 }
 
 data class StreamTelemetry(
@@ -63,17 +72,19 @@ data class StreamTelemetry(
     val retryCountdownSec: Int? = null,
     val activeTier: StreamTier = StreamTier.RTSP,
     val firstFrameRendered: Boolean = false,
+    val statusMessage: String? = null,
 )
 
 /**
  * AndroidX Media3 player factory and protocol fallback waterfall per M-DIS Sections 2.3, 2.4 & 7.4:
- * - Tier 1 (Primary): RTSP over TCP (`?video=h264`, or `?video=h264&audio=aac` when unmuted on AAC Solo cam)
+ * - Tier 1 (Primary): RTSP over TCP via Zagros
  * - Tier 2 (Fallback 1): fMP4 LL-HLS over HTTPS (`&mp4=h264`)
  * - Tier 3 (Fallback 2): Progressive HTTP fMP4 over HTTPS (`/api/stream.mp4?src=...`)
  * - Tier 4 (Poster/Fallback): Coil JPEG frame handled by LiveTile
  */
 object ZagrosStreamPlayerManager {
-    private const val STALL_TIMEOUT_MS = 6_000L
+    private const val STALL_TIMEOUT_MS = 10_000L
+    const val FIRST_FRAME_TIMEOUT_MS = 14_000L
     private val BACKOFF_SECONDS = intArrayOf(5, 15, 30, 60)
 
     fun backoffSecondsForAttempt(attempt: Int): Int {
@@ -86,14 +97,13 @@ object ZagrosStreamPlayerManager {
         camera: LiveCamera,
         quality: StreamQuality,
         isSoloFullscreen: Boolean,
-        withAudio: Boolean,
         tier: StreamTier,
         okHttpClient: OkHttpClient,
     ): MediaSource? {
         val httpFactory = OkHttpDataSource.Factory(okHttpClient)
         return when (tier) {
             StreamTier.RTSP -> {
-                val uri = camera.resolveRtspUrl(quality, isSoloFullscreen, withAudio) ?: return null
+                val uri = camera.resolveRtspUrl(quality, isSoloFullscreen) ?: return null
                 RtspMediaSource.Factory()
                     .setForceUseRtpTcp(true) // Mandatory on LAN / corporate firewalls
                     .setTimeoutMs(STALL_TIMEOUT_MS)
@@ -120,10 +130,10 @@ object ZagrosStreamPlayerManager {
     fun createLowLatencyLivePlayer(context: Context): ExoPlayer {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 400,
-                /* maxBufferMs = */ 1500,
-                /* bufferForPlaybackMs = */ 200,
-                /* bufferForPlaybackAfterRebufferMs = */ 400,
+                /* minBufferMs = */ 1_500,
+                /* maxBufferMs = */ 5_000,
+                /* bufferForPlaybackMs = */ 350,
+                /* bufferForPlaybackAfterRebufferMs = */ 850,
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -138,7 +148,8 @@ object ZagrosStreamPlayerManager {
 
         val bandwidthMeter = DefaultBandwidthMeter.Builder(context).build()
 
-        return ExoPlayer.Builder(context)
+        val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        return ExoPlayer.Builder(context, renderers)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
             .setBandwidthMeter(bandwidthMeter)
@@ -175,6 +186,7 @@ fun ZagrosLiveVideoSurface(
     isSoloFullscreen: Boolean,
     audioEnabled: Boolean,
     fitInSolo: Boolean,
+    startDelayMs: Long,
     onTelemetryChange: (StreamTelemetry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -216,10 +228,13 @@ fun ZagrosLiveVideoSurface(
     // Keep audio mute state strictly synchronized
     LaunchedEffect(player, useAudio) {
         player.volume = if (useAudio) 1f else 0f
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !useAudio)
+            .build()
     }
 
-    fun advanceOrGoOffline() {
-        val nextTier = ZagrosStreamPlayerManager.nextTierOrNull(activeTier)
+    fun advanceOrGoOffline(retryCurrentTier: Boolean = false) {
+        val nextTier = if (retryCurrentTier) null else ZagrosStreamPlayerManager.nextTierOrNull(activeTier)
         if (nextTier != null) {
             activeTier = nextTier
             isOffline = false
@@ -243,6 +258,7 @@ fun ZagrosLiveVideoSurface(
                     estimatedMbps = null,
                     firstFrameRendered = false,
                     retryCountdownSec = waitSec,
+                    statusMessage = if (retryCurrentTier) "Decoder busy · Retrying" else null,
                 ),
             )
         }
@@ -252,6 +268,7 @@ fun ZagrosLiveVideoSurface(
     DisposableEffect(player, lifecycleOwner) {
         val playerListener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
+                Log.i("ZagrosLive", "${camera.id} first_frame tier=$activeTier solo=$isSoloFullscreen")
                 retryAttempt = 0
                 isOffline = false
                 pushTelemetry(
@@ -277,12 +294,31 @@ fun ZagrosLiveVideoSurface(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (!isOffline) {
+                    Log.w("ZagrosLive", "${camera.id} tier=$activeTier error=${error.errorCodeName}")
+                    advanceOrGoOffline(
+                        retryCurrentTier = error.errorCode in PlaybackException.ERROR_CODE_DECODER_INIT_FAILED..
+                            PlaybackException.ERROR_CODE_DECODING_FAILED,
+                    )
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && !isOffline) {
                     advanceOrGoOffline()
                 }
             }
         }
 
         val analyticsListener = object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                Log.i("ZagrosLive", "${camera.id} tier=$activeTier decoder=$decoderName solo=$isSoloFullscreen")
+            }
+
             override fun onBandwidthEstimate(
                 eventTime: AnalyticsListener.EventTime,
                 totalLoadTimeMs: Int,
@@ -326,7 +362,6 @@ fun ZagrosLiveVideoSurface(
         }
     }
 
-    // Prepare media source for current tier + 6s stall watchdog
     LaunchedEffect(player, camera.id, resolvedUuid, activeTier, isOffline, generation, useAudio) {
         if (isOffline) {
             player.stop()
@@ -342,7 +377,7 @@ fun ZagrosLiveVideoSurface(
             )
             delay(totalWait * 1_000L)
             // Restart full waterfall from Tier 1 (RTSP)
-            activeTier = StreamTier.RTSP
+            if (telemetry.statusMessage == null) activeTier = StreamTier.RTSP
             isOffline = false
             generation += 1
             return@LaunchedEffect
@@ -352,7 +387,6 @@ fun ZagrosLiveVideoSurface(
             camera = camera,
             quality = quality,
             isSoloFullscreen = isSoloFullscreen,
-            withAudio = useAudio,
             tier = activeTier,
             okHttpClient = okHttpClient,
         )
@@ -377,16 +411,17 @@ fun ZagrosLiveVideoSurface(
                 estimatedMbps = null,
                 firstFrameRendered = false,
                 retryCountdownSec = null,
+                statusMessage = null,
             ),
         )
 
         player.stop()
+        if (activeTier == StreamTier.RTSP) delay(startDelayMs)
         player.setMediaSource(source)
         player.playWhenReady = true
         player.prepare()
 
-        // 6-second stall watchdog: if no first frame renders in 6s, cascade to next tier
-        delay(6_000L)
+        delay(ZagrosStreamPlayerManager.FIRST_FRAME_TIMEOUT_MS)
         if (!telemetry.firstFrameRendered && !isOffline) {
             advanceOrGoOffline()
         }
